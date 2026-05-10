@@ -1,0 +1,479 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+enum BillingEventStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELED
+}
+
+enum StudyMaterialType {
+  TEXT
+  FILE
+  LINK
+  VIDEO
+}
+
+enum CronogramaType {
+  GIRA
+  FESTA
+  AMACI
+  ESTUDO
+  OUTRO
+}
+
+enum NotificationType {
+  INFO
+  BILLING
+  INVITE
+  SYSTEM
+}
+
+enum MonthlyPaymentStatus {
+  PAID
+  UNPAID
+  EXEMPT
+}
+
+model Tenant {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  name            String
+  logoUrl         String?
+  active          Boolean   @default(true)
+  suspended       Boolean   @default(false)
+  suspendedAt     DateTime?
+  suspendedReason String?
+  trialEndsAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  subscription    Subscription?
+  users           User[]
+  roles           Role[]
+  categories      Category[]
+  studyMaterials  StudyMaterial[]
+  points          Point[]
+  functions       FunctionAssignment[]
+  cronogramas     Cronograma[]
+  amaciBaths      AmaciBath[]
+  monthlyPayments MonthlyPayment[]
+  notifications   Notification[]
+  invites         TenantInvite[]
+  paymentEvents   BillingEvent[]
+  files           TenantFile[]
+
+  @@map("tenants")
+}
+
+model Plan {
+  id               String   @id @default(cuid())
+  name             String
+  abacateProductId String   @unique
+  abacatePriceId   String   @unique
+  maxUsers         Int
+  maxStorage       Int
+  hasPointsModule  Boolean  @default(true)
+  hasAmaci         Boolean  @default(true)
+  hasPushNotif     Boolean  @default(false)
+  price            Decimal  @db.Decimal(10, 2)
+  interval         String
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  subscriptions    Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                    String             @id @default(cuid())
+  tenantId              String             @unique
+  planId                String
+  abacateSubscriptionId String             @unique
+  abacateCustomerId     String             @unique
+  status                SubscriptionStatus
+  currentPeriodStart    DateTime
+  currentPeriodEnd      DateTime
+  cancelAtPeriodEnd     Boolean            @default(false)
+  canceledAt            DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  tenant                Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan                  Plan               @relation(fields: [planId], references: [id])
+  events                BillingEvent[]
+
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+model BillingEvent {
+  id                    String             @id @default(cuid())
+  tenantId              String
+  subscriptionId        String?
+  abacateEventId        String?            @unique
+  abacateBillingId      String?
+  status                BillingEventStatus
+  amount                Decimal?           @db.Decimal(10, 2)
+  paidAt                DateTime?
+  dueAt                 DateTime?
+  rawPayload            Json
+  createdAt             DateTime           @default(now())
+
+  tenant                Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription          Subscription?      @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([subscriptionId])
+  @@map("billing_events")
+}
+
+model PlatformAdmin {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("platform_admins")
+}
+
+model User {
+  id                 String           @id @default(cuid())
+  tenantId           String
+  name               String
+  email              String
+  passwordHash       String
+  active             Boolean          @default(true)
+  birthDate          DateTime?
+  phone              String?
+  headOrixa          String?
+  hasAmaci           Boolean          @default(false)
+  deitadaCount       Int              @default(0)
+  monthlyFeeExempt   Boolean          @default(false)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  roles              UserRole[]
+  permissions        UserPermission[]
+  createdInvites     TenantInvite[]   @relation("InviteCreator")
+  acceptedInvites    TenantInvite[]   @relation("InviteAcceptedBy")
+  studyMaterials     StudyMaterial[]  @relation("StudyAuthor")
+  functionHolders    FunctionAssignment[]
+  amaciBaths         AmaciBath[]
+  monthlyPayments    MonthlyPayment[]
+  notifications      NotificationRecipient[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  tenantId    String
+  name        String
+  slug        String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users       UserRole[]
+  permissions RolePermission[]
+  invites     TenantInvite[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  label       String
+  description String?
+  createdAt   DateTime         @default(now())
+
+  roles       RolePermission[]
+  users       UserPermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId    String
+  roleId    String
+  tenantId  String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([tenantId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  tenantId     String
+  createdAt    DateTime @default(now())
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([tenantId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserPermission {
+  userId       String
+  permissionId String
+  tenantId     String
+  createdAt    DateTime @default(now())
+
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, permissionId])
+  @@index([tenantId])
+  @@index([permissionId])
+  @@map("user_permissions")
+}
+
+model TenantInvite {
+  id           String    @id @default(cuid())
+  tenantId     String
+  email        String
+  token        String    @unique
+  roleId       String
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  acceptedById String?
+  createdById  String
+  createdAt    DateTime  @default(now())
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role         Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdBy    User      @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  acceptedBy   User?     @relation("InviteAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([roleId])
+  @@index([createdById])
+  @@map("tenant_invites")
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  slug      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  studies   StudyMaterial[]
+  points    Point[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@map("categories")
+}
+
+model StudyMaterial {
+  id          String            @id @default(cuid())
+  tenantId    String
+  categoryId  String?
+  authorId    String
+  title       String
+  description String?
+  type        StudyMaterialType @default(TEXT)
+  content     String?
+  fileUrl     String?
+  visible     Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category    Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  author      User              @relation("StudyAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([categoryId])
+  @@index([authorId])
+  @@map("study_materials")
+}
+
+model Point {
+  id          String    @id @default(cuid())
+  tenantId    String
+  categoryId  String?
+  title       String
+  lyrics      String
+  audioUrl    String?
+  visible     Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([categoryId])
+  @@map("points")
+}
+
+model FunctionAssignment {
+  id          String   @id @default(cuid())
+  tenantId    String
+  userId      String?
+  title       String
+  description String?
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@map("function_assignments")
+}
+
+model Cronograma {
+  id          String          @id @default(cuid())
+  tenantId    String
+  title       String
+  description String?
+  type        CronogramaType
+  startsAt    DateTime
+  endsAt      DateTime?
+  month       Int?
+  year        Int
+  location    String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, type, year])
+  @@index([tenantId, type, month])
+  @@map("cronogramas")
+}
+
+model AmaciBath {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  orixa     String
+  takenAt   DateTime
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@map("amaci_baths")
+}
+
+model MonthlyPayment {
+  id        String               @id @default(cuid())
+  tenantId  String
+  userId    String
+  month     Int
+  year      Int
+  amount    Decimal              @db.Decimal(10, 2)
+  status    MonthlyPaymentStatus @default(UNPAID)
+  paidAt    DateTime?
+  notes     String?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, month, year])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("monthly_payments")
+}
+
+model Notification {
+  id          String                  @id @default(cuid())
+  tenantId    String
+  title       String
+  message     String
+  type        NotificationType        @default(INFO)
+  createdAt   DateTime                @default(now())
+
+  tenant      Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recipients  NotificationRecipient[]
+
+  @@index([tenantId])
+  @@map("notifications")
+}
+
+model NotificationRecipient {
+  notificationId String
+  userId         String
+  tenantId       String
+  readAt         DateTime?
+  createdAt      DateTime @default(now())
+
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("notification_recipients")
+}
+
+model TenantFile {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String
+  url         String
+  pathname    String
+  contentType String?
+  size        Int
+  createdAt   DateTime @default(now())
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("tenant_files")
+}
